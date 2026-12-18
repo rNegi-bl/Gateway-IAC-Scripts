@@ -143,6 +143,34 @@ module bothServiceBusSubscriptions './Subscriptions.bicep' = [for bothtopic in b
   ]
 }]
 
+// Building subscriptions on the submitted RSI topic. Each filter keeps the other buildings out.
+var buildingSubscriptions = [
+  {
+    name: 'building_31'
+    filter: 'storageLocationCode = \'31\''
+  }
+  {
+    name: 'building_32'
+    filter: 'storageLocationCode = \'32\''
+  }
+  {
+    name: 'building_33'
+    filter: 'storageLocationCode = \'33\''
+  }
+]
+
+module buildingServiceBusSubscriptions './Subscriptions.bicep' = {
+  name: 'buildingServBusSubDeploy'
+  params: {
+    servicebusNamespaceName: serviceBusNamespace.name
+    topicName: 'newrsimessagesubmitted.integrationevent'
+    filteredSubscriptions: buildingSubscriptions
+  }
+  dependsOn: [
+    serviceBusTopics
+  ]
+}
+
 // Create a Log Analytics workspace for the container apps
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
   name: containerAppLogAnalyticsName
@@ -159,23 +187,46 @@ resource redisCache 'Microsoft.Cache/Redis@2023-08-01' existing = {
   name: redisCacheName
 }
 
-// Create the Building 33 Mock API Container App
-module build33ContainerApp './building33-container-app.bicep' = {
-  name: 'building33ContainerAppDeployment'
-  params: {
+// One container per building. Each listens on the subscription filtered for that building.
+var buildingApps = [
+  {
+    containerAppName: 'building31-mock-api-iac'
+    number: '31'
+    subscription: 'building_31'
+  }
+  {
+    containerAppName: 'building32-mock-api-iac'
+    number: '32'
+    subscription: 'building_32'
+  }
+  {
     containerAppName: 'building33-mock-api-iac'
+    number: '33'
+    subscription: 'building_33'
+  }
+]
+
+module buildingContainerApps './building33-container-app.bicep' = [for building in buildingApps: {
+  name: 'building${building.number}ContainerAppDeployment'
+  params: {
+    containerAppName: building.containerAppName
     tags: tags
     location: resourceGroupLocation
     containerAppEnvName: containerAppEnvName
     appInsightsName: appInsightsName
     redisHostUrl: kv.getSecret('RedisHostUrl')
     dockerImage: 'attonbomb/building33mockapi:latest'
+    serviceBusName: serviceBusName
+    buildingNumber: building.number
+    subscriptionName: building.subscription
   }
   dependsOn: [
     redisCache
     logAnalyticsWithAppInsightsModule
+    buildingServiceBusSubscriptions
+    gatewayReqApiContainerApp
   ]
-}
+}]
 
 // Create the Gateway Request API Container App
 module gatewayReqApiContainerApp './gateway-container-app.bicep' = {
@@ -252,11 +303,11 @@ module grpcContainerApp './gateway-container-app.bicep' = {
     sqlConnString: kv.getSecret('GrpcSqlDbConnectionString')
     dockerImage: 'attonbomb/gatewaygrpcservice:latest'
     containerAppName: 'gateway-grpc-service-iac'
-    gatewayUiBaseUrl: build33ContainerApp.outputs.containerAppBaseUrl
+    gatewayUiBaseUrl: buildingContainerApps[2].outputs.containerAppBaseUrl
     gatewayApiBaseUrl: 'not-needed'
   }
   dependsOn: [
-    build33ContainerApp
+    buildingContainerApps
     globalIntUiContainerApp
   ]
 }

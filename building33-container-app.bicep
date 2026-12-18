@@ -20,6 +20,15 @@ param dockerImage string
 @description('The name of the container app in Azure')
 param containerAppName string
 
+@description('The name of the Azure Service Bus')
+param serviceBusName string
+
+@description('The building number this container serves')
+param buildingNumber string
+
+@description('The Service Bus subscription for this building')
+param subscriptionName string
+
 
 resource env 'Microsoft.App/managedEnvironments@2023-11-02-preview' existing = {
   name: containerAppEnvName
@@ -29,9 +38,15 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' existing = {
   name: appInsightsName
 }
 
-resource userAssignedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+resource serviceBus 'Microsoft.ServiceBus/namespaces@2021-11-01' existing = {
+  name: serviceBusName
+}
+
+var serviceBusEndpoint = '${serviceBus.id}/AuthorizationRules/RootManageSharedAccessKey'
+var serviceBusConnectionString = listKeys(serviceBusEndpoint, serviceBus.apiVersion).primaryConnectionString
+
+resource userAssignedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
   name: 'Gateway-IAC-Identity'
-  location: location
 }
 
 resource containerApp 'Microsoft.App/containerApps@2023-08-01-preview' = {
@@ -69,6 +84,10 @@ resource containerApp 'Microsoft.App/containerApps@2023-08-01-preview' = {
           name: 'app-insights-connection-string'
           value: appInsights.properties.ConnectionString
         }
+        {
+          name: 'azure-service-bus-connection-string'
+          value: serviceBusConnectionString
+        }
       ]
       activeRevisionsMode: 'Single'
     }
@@ -85,6 +104,22 @@ resource containerApp 'Microsoft.App/containerApps@2023-08-01-preview' = {
             {
               name: 'REDIS_HOST'
               secretRef: 'azure-redis-connection'
+            }
+            {
+              name: 'AZURE_SERVICE_BUS_CONNECTION_STRING'
+              secretRef: 'azure-service-bus-connection-string'
+            }
+            {
+              name: 'Building__Number'
+              value: buildingNumber
+            }
+            {
+              name: 'ServiceBus__Topic'
+              value: 'newrsimessagesubmitted.integrationevent'
+            }
+            {
+              name: 'ServiceBus__Subscription'
+              value: subscriptionName
             }
           ]
           probes: [
